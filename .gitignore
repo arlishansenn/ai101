@@ -1,0 +1,7 @@
+# Local large model weights & checkpoints (persisted in private HF Hub repos instead)
+artifacts/*.tar.gz
+artifacts/*.bin
+artifacts/*.safetensors
+*.pyc
+__pycache__/
+.DS_Store
