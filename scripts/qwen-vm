@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/opt/homebrew/share/google-cloud-sdk/bin:/opt/homebrew/bin:$HOME/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+if [[ -z "${CLOUDSDK_PYTHON:-}" && -x /opt/homebrew/bin/python3.12 ]]; then
+  export CLOUDSDK_PYTHON="/opt/homebrew/bin/python3.12"
+fi
+
+PROJECT="${QWEN_VM_PROJECT:-project-ce365c32-7f04-4920-adb}"
+ZONE="${QWEN_VM_ZONE:-us-central1-b}"
+INSTANCE="${QWEN_VM_INSTANCE:-instance-20261216-044118}"
+REMOTE_USER="${QWEN_VM_USER:-huage}"
+LOCAL_PORT="${QWEN_VM_LOCAL_PORT:-8080}"
+REMOTE_PORT="8080"
+LOCAL_PROXY_HOST="127.0.0.1"
+LOCAL_PROXY_PORT="15237"
+
+STATE_DIR="$HOME/.config/qwen-vm"
+SSH_CFG="$STATE_DIR/ssh_config"
+GCLOUD_SSH_CFG="$STATE_DIR/gcloud_ssh_config"
+KNOWN_HOSTS="$STATE_DIR/known_hosts"
+PID_FILE="$STATE_DIR/tunnel.pid"
+IP_FILE="$STATE_DIR/last_ip"
+GCE_KEY="$HOME/.ssh/google_compute_engine"
+
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+
+configure_proxy_env() {
+  export NO_PROXY="localhost,127.0.0.1,::1,${NO_PROXY:-}"
+  export no_proxy="$NO_PROXY"
+  if [[ -z "${HTTPS_PROXY:-}${https_proxy:-}" ]] && /usr/bin/nc -z -G 1 "$LOCAL_PROXY_HOST" "$LOCAL_PROXY_PORT" >/dev/null 2>&1; then
+    export HTTPS_PROXY="http://${LOCAL_PROXY_HOST}:${LOCAL_PROXY_PORT}"
+    export HTTP_PROXY="http://${LOCAL_PROXY_HOST}:${LOCAL_PROXY_PORT}"
+    export https_proxy="$HTTPS_PROXY"
+    export http_proxy="$HTTP_PROXY"
+  fi
+}
+
+query_vm() {
+  gcloud compute instances describe "$INSTANCE" \
+    --project="$PROJECT" \
+    --zone="$ZONE" \
+    --quiet \
+    --format="csv[no-heading](status,networkInterfaces[0].networkIP,networkInterfaces[0].accessConfigs[0].natIP)"
+}
+
+ensure_gce_key() {
+  if [[ ! -f "$GCE_KEY" ]]; then
+    mkdir -p "$HOME/.ssh"
+    chmod 700 "$HOME/.ssh"
+    ssh-keygen -t ed25519 -f "$GCE_KEY" -N "" -C "${USER:-admin}" >/dev/null
+  fi
+}
+
+find_tunnel_pid() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      if ps -p "$pid" -o command= 2>/dev/null | grep -q "127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}"; then
+        echo "$pid"
+        return 0
+      fi
+    fi
+  fi
+  pgrep -f "ssh .*127\\.0\\.0\\.1:${LOCAL_PORT}:127\\.0\\.0\\.1:${REMOTE_PORT} qwen-vm" | head -n 1 || true
+}
+
+stop_tunnel() {
+  local pid
+  pid="$(find_tunnel_pid)"
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..20}; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+}
+
+refresh_ssh_config() {
+  local ext_ip="$1"
+  ensure_gce_key
+
+  # Spot 实例重启后公网 IP 会变化，清理旧 IP 缓存以免复用主机名触发密钥冲突
+  local prev_ip=""
+  [[ -f "$IP_FILE" ]] && prev_ip="$(cat "$IP_FILE" 2>/dev/null || true)"
+  if [[ "$prev_ip" != "$ext_ip" ]]; then
+    : > "$KNOWN_HOSTS"
+    echo "$ext_ip" > "$IP_FILE"
+  fi
+
+  : > "$GCLOUD_SSH_CFG"
+  USER="$REMOTE_USER" LOGNAME="$REMOTE_USER" gcloud compute config-ssh \
+    --project="$PROJECT" \
+    --ssh-key-file="$GCE_KEY" \
+    --ssh-config-file="$GCLOUD_SSH_CFG" \
+    --quiet >/dev/null
+
+  local host_alias proxy_line=""
+  host_alias="$(awk '/^[[:space:]]*HostKeyAlias[[:space:]]+/ {print $2; exit}' "$GCLOUD_SSH_CFG")"
+
+  if ! /usr/bin/nc -z -G 3 "$ext_ip" 22 >/dev/null 2>&1; then
+    if /usr/bin/nc -z -G 1 "$LOCAL_PROXY_HOST" "$LOCAL_PROXY_PORT" >/dev/null 2>&1; then
+      proxy_line="  ProxyCommand /usr/bin/nc -X connect -x ${LOCAL_PROXY_HOST}:${LOCAL_PROXY_PORT} %h %p"
+    fi
+  fi
+
+  {
+    echo "Host qwen-vm"
+    echo "  HostName ${ext_ip}"
+    echo "  User ${REMOTE_USER}"
+    echo "  IdentityFile ${GCE_KEY}"
+    echo "  IdentitiesOnly yes"
+    echo "  UserKnownHostsFile ${KNOWN_HOSTS}"
+    echo "  StrictHostKeyChecking accept-new"
+    [[ -n "$host_alias" ]] && echo "  HostKeyAlias ${host_alias}"
+    [[ -n "$proxy_line" ]] && echo "$proxy_line"
+    echo "  ServerAliveInterval 30"
+    echo "  ServerAliveCountMax 3"
+    echo "  ConnectTimeout 10"
+  } > "$SSH_CFG"
+  chmod 600 "$SSH_CFG"
+}
+
+ensure_ssh_ready_config() {
+  local info vm_status int_ip ext_ip cfg_ip="" cfg_user=""
+  info="$(query_vm)"
+  IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+  if [[ "$vm_status" != "RUNNING" || -z "$ext_ip" ]]; then
+    echo "ERROR: instance ${INSTANCE} is ${vm_status} (run 'qwen-vm start' first)" >&2
+    exit 1
+  fi
+  if [[ -f "$SSH_CFG" ]]; then
+    cfg_ip="$(awk '/^[[:space:]]*HostName[[:space:]]+/ {print $2; exit}' "$SSH_CFG")"
+    cfg_user="$(awk '/^[[:space:]]*User[[:space:]]+/ {print $2; exit}' "$SSH_CFG")"
+  fi
+  if [[ "$cfg_ip" != "$ext_ip" || "$cfg_user" != "$REMOTE_USER" ]]; then
+    refresh_ssh_config "$ext_ip"
+  fi
+}
+
+cmd_status() {
+  local info vm_status int_ip ext_ip tunnel_pid tunnel_state api_state
+  info="$(query_vm)"
+  IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+  tunnel_pid="$(find_tunnel_pid)"
+  if [[ -n "$tunnel_pid" ]]; then
+    tunnel_state="ACTIVE(pid=${tunnel_pid},127.0.0.1:${LOCAL_PORT})"
+    if curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:${LOCAL_PORT}/health" >/dev/null 2>&1; then
+      api_state="READY(http://127.0.0.1:${LOCAL_PORT}/v1)"
+    else
+      api_state="UNAVAILABLE"
+    fi
+  else
+    tunnel_state="INACTIVE"
+    api_state="UNTUNNELED"
+  fi
+  echo "instance=${INSTANCE} zone=${ZONE} vm_status=${vm_status} internal_ip=${int_ip:-none} external_ip=${ext_ip:-none} tunnel=${tunnel_state} api=${api_state}"
+}
+
+cmd_start() {
+  local info vm_status int_ip ext_ip
+  info="$(query_vm)"
+  IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+  if [[ "$vm_status" != "RUNNING" ]]; then
+    echo "[qwen-vm] starting ${INSTANCE} (${ZONE})..."
+    gcloud compute instances start "$INSTANCE" --project="$PROJECT" --zone="$ZONE" --quiet >/dev/null
+  fi
+
+  for _ in {1..15}; do
+    info="$(query_vm)"
+    IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+    if [[ "$vm_status" == "RUNNING" && -n "$ext_ip" ]]; then
+      break
+    fi
+    if [[ "$vm_status" == "TERMINATED" || "$vm_status" == "STOPPING" ]]; then
+      local last_event
+      last_event="$(gcloud compute operations list \
+        --project="$PROJECT" \
+        --filter="targetLink~${INSTANCE}" \
+        --sort-by="~insertTime" \
+        --limit=1 \
+        --format="value(operationType,statusMessage)" \
+        --quiet 2>/dev/null || true)"
+      echo "ERROR: Spot VM transitioned to ${vm_status} immediately after start (${last_event:-Spot capacity preempted in ${ZONE}})." >&2
+      exit 3
+    fi
+    sleep 2
+  done
+  if [[ "$vm_status" != "RUNNING" || -z "$ext_ip" ]]; then
+    echo "ERROR: instance failed to enter RUNNING state with external IP (status=${vm_status})" >&2
+    exit 1
+  fi
+
+  echo "[qwen-vm] VM RUNNING at ${ext_ip}; refreshing SSH config..."
+  refresh_ssh_config "$ext_ip"
+
+  local ssh_ok=0
+  for _ in {1..30}; do
+    if ssh -F "$SSH_CFG" -o BatchMode=yes qwen-vm "true" </dev/null >/dev/null 2>&1; then
+      ssh_ok=1
+      break
+    fi
+    sleep 3
+  done
+  if [[ "$ssh_ok" -ne 1 ]]; then
+    echo "ERROR: SSH handshake to ${ext_ip} timed out" >&2
+    exit 1
+  fi
+  echo "[qwen-vm] SSH ready."
+
+  local remote_svc
+  remote_svc="$(ssh -F "$SSH_CFG" -o BatchMode=yes qwen-vm "systemctl is-enabled qwen4-llama.service 2>/dev/null || echo not-installed" </dev/null)"
+  if [[ "$remote_svc" == "not-installed" ]]; then
+    echo "[qwen-vm] remote service qwen4-llama.service not installed yet (port ${REMOTE_PORT} pending deployment)."
+    return 0
+  fi
+
+  echo "[qwen-vm] checking remote inference health on 127.0.0.1:${REMOTE_PORT}..."
+  for _ in {1..45}; do
+    if ssh -F "$SSH_CFG" -o BatchMode=yes qwen-vm "curl -fsS --max-time 3 http://127.0.0.1:${REMOTE_PORT}/health >/dev/null" </dev/null 2>&1; then
+      echo "[qwen-vm] remote inference service READY on 127.0.0.1:${REMOTE_PORT}."
+      return 0
+    fi
+    sleep 2
+  done
+  echo "WARN: remote service installed but 127.0.0.1:${REMOTE_PORT}/health not ready yet; inspect via 'qwen-vm exec \"journalctl -u qwen4-llama -n 40 --no-pager\"'" >&2
+}
+
+cmd_tunnel() {
+  ensure_ssh_ready_config
+  local cfg_ip existing_pid
+  cfg_ip="$(awk '/^[[:space:]]*HostName[[:space:]]+/ {print $2; exit}' "$SSH_CFG")"
+  existing_pid="$(find_tunnel_pid)"
+  if [[ -n "$existing_pid" ]]; then
+    echo "[qwen-vm] tunnel already active (pid=${existing_pid} -> ${cfg_ip}, local http://127.0.0.1:${LOCAL_PORT}/v1)"
+    return 0
+  fi
+
+  if lsof -nP -iTCP:"${LOCAL_PORT}" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "ERROR: local port 127.0.0.1:${LOCAL_PORT} is already occupied by another process" >&2
+    lsof -nP -iTCP:"${LOCAL_PORT}" -sTCP:LISTEN >&2 || true
+    exit 1
+  fi
+
+  ssh -F "$SSH_CFG" -f -N \
+    -o BatchMode=yes \
+    -o ExitOnForwardFailure=yes \
+    -L "127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}" \
+    qwen-vm </dev/null >/dev/null 2>&1
+
+  local new_pid
+  new_pid="$(find_tunnel_pid)"
+  if [[ -z "$new_pid" ]]; then
+    echo "ERROR: failed to establish SSH tunnel on 127.0.0.1:${LOCAL_PORT}" >&2
+    exit 1
+  fi
+  echo "$new_pid" > "$PID_FILE"
+  echo "[qwen-vm] tunnel ACTIVE (pid=${new_pid}, http://127.0.0.1:${LOCAL_PORT}/v1 -> ${cfg_ip}:127.0.0.1:${REMOTE_PORT})"
+}
+
+cmd_exec() {
+  if [[ $# -eq 0 ]]; then
+    echo "Usage: qwen-vm exec \"<remote-command>\"" >&2
+    exit 1
+  fi
+  ensure_ssh_ready_config
+  ssh -F "$SSH_CFG" -o BatchMode=yes qwen-vm "$@" </dev/null
+}
+
+cmd_stop() {
+  stop_tunnel
+  local info vm_status int_ip ext_ip
+  info="$(query_vm)"
+  IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+  if [[ "$vm_status" != "TERMINATED" ]]; then
+    echo "[qwen-vm] stopping ${INSTANCE} (${ZONE})..."
+    gcloud compute instances stop "$INSTANCE" --project="$PROJECT" --zone="$ZONE" --quiet >/dev/null
+    for _ in {1..60}; do
+      info="$(query_vm)"
+      IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+      [[ "$vm_status" == "TERMINATED" ]] && break
+      sleep 2
+    done
+  fi
+  if [[ "$vm_status" != "TERMINATED" ]]; then
+    echo "ERROR: instance did not reach TERMINATED state (current=${vm_status})" >&2
+    exit 1
+  fi
+  echo "[qwen-vm] tunnel cleaned; instance=${INSTANCE} vm_status=TERMINATED (GPU/CPU billing stopped)"
+}
+
+usage() {
+  cat <<'EOF'
+Usage: qwen-vm <status|start|tunnel|exec|stop>
+
+Actions:
+  status         Show VM status, IPs, local SSH tunnel, and local :8080 health
+  start          Start VM, refresh SSH config for ephemeral IP, and check remote :8080
+  tunnel         Establish background SSH tunnel (127.0.0.1:8080 -> remote 127.0.0.1:8080)
+  exec "<cmd>"   Execute a non-interactive diagnostic command on the remote VM
+  stop           Clean local SSH tunnel, stop VM, and verify TERMINATED status
+EOF
+}
+
+configure_proxy_env
+
+ACTION="${1:-}"
+case "$ACTION" in
+  status)
+    cmd_status
+    ;;
+  start)
+    cmd_start
+    ;;
+  tunnel)
+    cmd_tunnel
+    ;;
+  exec)
+    shift
+    cmd_exec "$@"
+    ;;
+  stop)
+    cmd_stop
+    ;;
+  -h|--help|"")
+    usage
+    [[ -n "$ACTION" ]] && exit 0 || exit 1
+    ;;
+  delete|destroy|remove|rm|reset|resize)
+    echo "FORBIDDEN: destructive or billing-altering action '${ACTION}' is blocked by qwen-vm guardrails." >&2
+    exit 2
+    ;;
+  *)
+    echo "ERROR: unknown action '${ACTION}'" >&2
+    usage >&2
+    exit 1
+    ;;
+esac

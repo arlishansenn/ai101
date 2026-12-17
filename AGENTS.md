@@ -9,3 +9,9 @@
    - 创建右侧 pane 并等待 zsh 就绪：`MON_PANE=$(herdr pane split --pane "$HERDR_PANE_ID" --direction right --cwd "$PWD" --no-focus | jq -r '.result.pane.pane_id') && herdr pane wait-output "$MON_PANE" --match "%" --timeout 5000`
    - 启动日志流：`herdr pane run "$MON_PANE" "tail -n 60 -f /tmp/pi-bg-tasks/<taskId>.log"`（显式绑定 `--pane "$HERDR_PANE_ID"`，避免多客户端焦点漂移到其他 workspace）。
    - 任务结束清理：`herdr pane send-keys "$MON_PANE" ctrl+c` 停止 `tail`，仅关闭本次新建的临时 `$MON_PANE`（`herdr pane close "$MON_PANE"`，严禁关闭用户原有 pane）。
+
+# GCP Spot GPU VM Rules for Pi Agent (`Qwen4-35B-A3B`)
+1. **严禁删除资源**：严禁对 GCP VM 实例或持久化磁盘执行 `delete`；停用一律走 `~/bin/qwen-vm stop`（底层 `gcloud compute instances stop`），关机后必须复核实例状态为 `TERMINATED`。
+2. **严禁变更计费配置**：严禁私自升级机型、扩容磁盘、申请静态公网 IP 或开启自动快照备份，严守每月 `$100` 赠金红线。
+3. **严禁暴露公网推理端口**：远端推理服务（`llama-server` / `vLLM`）仅允许绑定 `127.0.0.1:8080`，严禁开放 HTTP/HTTPS 公网防火墙规则；本地一律经 `~/bin/qwen-vm tunnel` 通过 SSH 隧道访问 `http://127.0.0.1:8080/v1`。
+4. **凭证隔离**：执行 `gcloud auth login` 时严禁附加 `--update-adc`，防止覆盖 `colab --auth=adc` 依赖的 `~/.config/gcloud/application_default_credentials.json`。
