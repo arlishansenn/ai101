@@ -166,6 +166,15 @@ cmd_start() {
   local info vm_status int_ip ext_ip
   info="$(query_vm)"
   IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+  if [[ "$vm_status" == "STOPPING" ]]; then
+    echo "[qwen-vm] waiting for previous STOPPING state to settle to TERMINATED..."
+    for _ in {1..30}; do
+      sleep 2
+      info="$(query_vm)"
+      IFS=',' read -r vm_status int_ip ext_ip <<< "$info"
+      [[ "$vm_status" == "TERMINATED" ]] && break
+    done
+  fi
   if [[ "$vm_status" != "RUNNING" ]]; then
     echo "[qwen-vm] starting ${INSTANCE} (${ZONE})..."
     gcloud compute instances start "$INSTANCE" --project="$PROJECT" --zone="$ZONE" --quiet >/dev/null
