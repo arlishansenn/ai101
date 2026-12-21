@@ -1,0 +1,174 @@
+{
+  "gpu": "Tesla T4",
+  "student_base_model": "HuggingFaceTB/SmolLM3-3B",
+  "hf_private_repo": "huangdehua75/smollm3-3b-unit6-distill-lora",
+  "hf_commit_oid": "cabb5e75b865bf5589d45c65cfa73720a962f1da",
+  "data_mixing": {
+    "synthetic_math_count": 117,
+    "general_replay_count": 29,
+    "total_train_count": 146,
+    "replay_ratio": 0.1986
+  },
+  "train_elapsed_sec": 244.7,
+  "train_trajectory": [
+    {
+      "step": 5,
+      "loss": 0.7408,
+      "mean_token_accuracy": 0.8038,
+      "learning_rate": 0.00011999999999999999
+    },
+    {
+      "step": 10,
+      "loss": 0.4698,
+      "mean_token_accuracy": 0.8597,
+      "learning_rate": 0.00014782063630695388
+    },
+    {
+      "step": 15,
+      "loss": 0.3691,
+      "mean_token_accuracy": 0.8761,
+      "learning_rate": 0.00013918359542260854
+    },
+    {
+      "step": 20,
+      "loss": 0.3631,
+      "mean_token_accuracy": 0.891,
+      "learning_rate": 0.00012473419936805962
+    },
+    {
+      "step": 25,
+      "loss": 0.2379,
+      "mean_token_accuracy": 0.9194,
+      "learning_rate": 0.00010578096040895676
+    },
+    {
+      "step": 30,
+      "loss": 0.1966,
+      "mean_token_accuracy": 0.9325,
+      "learning_rate": 8.404025101914921e-05
+    },
+    {
+      "step": 35,
+      "loss": 0.2146,
+      "mean_token_accuracy": 0.9177,
+      "learning_rate": 6.148087216395706e-05
+    },
+    {
+      "step": 40,
+      "loss": 0.1232,
+      "mean_token_accuracy": 0.9657,
+      "learning_rate": 4.014576209671735e-05
+    },
+    {
+      "step": 45,
+      "loss": 0.1395,
+      "mean_token_accuracy": 0.9593,
+      "learning_rate": 2.1966991411008938e-05
+    },
+    {
+      "step": 50,
+      "loss": 0.1021,
+      "mean_token_accuracy": 0.9671,
+      "learning_rate": 8.590798076009264e-06
+    },
+    {
+      "step": 55,
+      "loss": 0.1078,
+      "mean_token_accuracy": 0.9609,
+      "learning_rate": 1.228506978964236e-06
+    }
+  ],
+  "gsm8k_heldout_20": {
+    "base": {
+      "n": 20,
+      "strict_fmt_hits": 0,
+      "strict_fmt_rate": 0.0,
+      "math_hits": 2,
+      "math_acc": 0.1,
+      "avg_tokens": 221.9,
+      "truncated_rate": 0.9
+    },
+    "distilled": {
+      "n": 20,
+      "strict_fmt_hits": 20,
+      "strict_fmt_rate": 1.0,
+      "math_hits": 14,
+      "math_acc": 0.7,
+      "avg_tokens": 80.0,
+      "truncated_rate": 0.0
+    },
+    "elapsed_sec": 585.13
+  },
+  "arc_challenge_50_antiforgetting": {
+    "num_questions": 50,
+    "base_correct": 40,
+    "distilled_correct": 40,
+    "base_acc": 0.8,
+    "distilled_acc": 0.8,
+    "delta_pp": 0.0,
+    "pass_gate": true,
+    "elapsed_sec": 18.03
+  },
+  "sample_comparisons": [
+    {
+      "base": {
+        "index": 3,
+        "question": "James decides to run 3 sprints 3 times a week.  He runs 60 meters each sprint.  How many total meters does he run a week?",
+        "gold_answer": "540",
+        "reply": "<think>\nOkay, let's see. James runs 3 sprints each week, and he does this 3 times a week. Wait, no, the problem says he runs 3 sprints 3 times a week. Hmm, maybe I need to parse that again. Oh, maybe it's 3 sprints per week, and he does that 3 times? Wait, that doesn't make sense. Let me read it again: \"James decides to run 3 sprints 3 times a week.\" So maybe he does 3 sprints each time, and he does that 3 times a week. So each week, he does 3 sprints, and each sprint is 60 meters. So total meters per week would be 3 sprints * 60 meters each. That would be 180 meters per week. Wait, but the wording is a bit confusing. Let me check again. \"3 sprints 3 times a week\" – maybe it's 3 sprints per session, and he does 3 sessions a week. So each session is 3 sprints",
+        "tokens": 224,
+        "fmt_score": 0.0,
+        "math_score": 0.0
+      },
+      "distilled": {
+        "index": 3,
+        "question": "James decides to run 3 sprints 3 times a week.  He runs 60 meters each sprint.  How many total meters does he run a week?",
+        "gold_answer": "540",
+        "reply": "<think>\nJames runs 3 sprints × 60 meters = 180 meters per session.\nHe does this 3 times a week: 180 × 3 = 540 meters.\n</think>\n<answer>540</answer>",
+        "tokens": 48,
+        "fmt_score": 0.5,
+        "math_score": 1.0
+      }
+    },
+    {
+      "base": {
+        "index": 4,
+        "question": "Kylar went to the store to buy glasses for his new apartment. One glass costs $5, but every second glass costs only 60% of the price. Kylar wants to buy 16 glasses. How much does he need to pay for them?",
+        "gold_answer": "64",
+        "reply": "<think>\nOkay, let's see. Kylar wants to buy 16 glasses. The first one is $5, and every second glass is 60% of the price. So, every second glass is cheaper. Hmm, so the pattern is that every even-numbered glass is 60% of $5. Let me break it down.\n\nFirst, figure out how many pairs of glasses there are. Since every second glass is discounted, the number of discounted glasses would be half of 16, which is 8. Wait, but 16 is even, so 16 divided by 2 is 8. So there are 8 discounted glasses and 8 regular glasses? Wait, no. Wait, if every second glass is discounted, starting from the second one. So the first glass is $5, the second is 60% of $5, the third is $5, the fourth is 60% of $5, etc. So in 16 glasses, the number of discounted glasses would be 8 (since every second one is discounted). So 8 glasses at 60",
+        "tokens": 224,
+        "fmt_score": 0.0,
+        "math_score": 0.0
+      },
+      "distilled": {
+        "index": 4,
+        "question": "Kylar went to the store to buy glasses for his new apartment. One glass costs $5, but every second glass costs only 60% of the price. Kylar wants to buy 16 glasses. How much does he need to pay for them?",
+        "gold_answer": "64",
+        "reply": "<think>\nTotal glasses = 16.\nEvery second glass is 60% of $5 = $3.\nNumber of second glasses = 16 / 2 = 8.\nCost of second glasses = 8 × $3 = $24.\nFirst 8 glasses cost 8 × $5 = $40.\nTotal cost = $40 + $24 = $64.\n</think>\n<answer>64</answer>",
+        "tokens": 86,
+        "fmt_score": 0.5,
+        "math_score": 1.0
+      }
+    },
+    {
+      "base": {
+        "index": 5,
+        "question": "Toulouse has twice as many sheep as Charleston. Charleston has 4 times as many sheep as Seattle. How many sheep do Toulouse, Charleston, and Seattle have together if Seattle has 20 sheep?",
+        "gold_answer": "260",
+        "reply": "<think>\nOkay, let's see. The problem is about the number of sheep in Toulouse, Charleston, and Seattle. I need to find the total number of sheep when Seattle has 20.\n\nFirst, Seattle has 20 sheep. Then Charleston has 4 times as many as Seattle. So that would be 4 multiplied by 20. Let me calculate that: 4 * 20 = 80. So Charleston has 80 sheep.\n\nNext, Toulouse has twice as many sheep as Charleston. So that's 2 times the number of Charleston's sheep. Charleston has 80, so 2 * 80 = 160. Therefore, Toulouse has 160 sheep.\n\nNow, to find the total, I need to add up the sheep from all three places. So Seattle (20) + Charleston (80) + Toulouse (160). Let me add those numbers: 20 + 80 is 100, and 100 + 160 is 260. \n\nWait, let me check again to make sure I didn't make a mistake. Seattle is 20, times",
+        "tokens": 224,
+        "fmt_score": 0.0,
+        "math_score": 0.0
+      },
+      "distilled": {
+        "index": 5,
+        "question": "Toulouse has twice as many sheep as Charleston. Charleston has 4 times as many sheep as Seattle. How many sheep do Toulouse, Charleston, and Seattle have together if Seattle has 20 sheep?",
+        "gold_answer": "260",
+        "reply": "<think>\nSeattle has 20 sheep.\nCharleston has 4 times as many sheep as Seattle: 4 × 20 = 80 sheep.\nToulouse has twice as many sheep as Charleston: 2 × 80 = 160 sheep.\nTotal sheep = 20 + 80 + 160 = 260.\n</think>\n<answer>260</answer>",
+        "tokens": 75,
+        "fmt_score": 0.5,
+        "math_score": 1.0
+      }
+    }
+  ]
+}

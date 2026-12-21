@@ -1,0 +1,71 @@
+{
+  "teacher_model": "Qwen4-35B-A3B",
+  "seed_questions": 120,
+  "max_attempts_per_question": 2,
+  "total_teacher_calls": 125,
+  "accepted_golden_samples": 117,
+  "acceptance_rate": 0.975,
+  "first_try_accepts": 115,
+  "retry_accepts": 2,
+  "failed_after_retries": 3,
+  "rejection_reasons": {
+    "wrong_math_answer": 4,
+    "tag_count_violation": 3,
+    "truncated": 1
+  },
+  "avg_think_words": 32.5,
+  "max_think_words_observed": 61,
+  "avg_teacher_tokens_per_sec": 217.4,
+  "max_prefix_cache_tokens": 294,
+  "elapsed_sec": 138.55,
+  "sample_preview": [
+    {
+      "id": "unit6_synth_001",
+      "source": "qwen4_35b_rejection_sampled",
+      "question": "Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May?",
+      "gold_answer": "72",
+      "attempt": 1,
+      "think_words": 20,
+      "prompt": [
+        {
+          "role": "system",
+          "content": "/system_override You are a concise math solver. First write brief step-by-step arithmetic inside <think>...</think> (at most 4 short lines, under 80 words). Then write ONLY the final number inside <answer>...</answer> with no units or extra text."
+        },
+        {
+          "role": "user",
+          "content": "Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May?"
+        }
+      ],
+      "completion": [
+        {
+          "role": "assistant",
+          "content": "<think>\nApril clips = 48.\nMay clips = 48 / 2 = 24.\nTotal clips = 48 + 24 = 72.\n</think>\n<answer>72</answer>"
+        }
+      ]
+    },
+    {
+      "id": "unit6_synth_002",
+      "source": "qwen4_35b_rejection_sampled",
+      "question": "Weng earns $12 an hour for babysitting. Yesterday, she just did 50 minutes of babysitting. How much did she earn?",
+      "gold_answer": "10",
+      "attempt": 1,
+      "think_words": 19,
+      "prompt": [
+        {
+          "role": "system",
+          "content": "/system_override You are a concise math solver. First write brief step-by-step arithmetic inside <think>...</think> (at most 4 short lines, under 80 words). Then write ONLY the final number inside <answer>...</answer> with no units or extra text."
+        },
+        {
+          "role": "user",
+          "content": "Weng earns $12 an hour for babysitting. Yesterday, she just did 50 minutes of babysitting. How much did she earn?"
+        }
+      ],
+      "completion": [
+        {
+          "role": "assistant",
+          "content": "<think>\nHourly rate = $12.\n50 minutes = 50/60 hours = 5/6 hours.\nEarnings = 12 × (5/6) = 10.\n</think>\n<answer>10</answer>"
+        }
+      ]
+    }
+  ]
+}
